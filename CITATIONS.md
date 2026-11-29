@@ -19,7 +19,7 @@ Accessed November 2026. The download is not committed; `scripts/fetch_gtfs.py` r
 [Terms & Conditions](https://developer.metro.net/terms-conditions/), not an open license such as
 Creative Commons. They allow using and displaying the data, with conditions. The main ones for us
 are crediting Metro as the data provider and not suggesting that Metro made or endorses this
-project; see the terms for the full list. Metro Breakdown is a student project and is not
+project; see the terms for the full list. Detour LA is a student project and is not
 affiliated with or endorsed by LA Metro.
 
 ## Libraries
