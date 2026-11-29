@@ -44,6 +44,54 @@ def test_closing_a_station_shows_the_detour():
     assert at.tabs[0].metric[1].delta == "+3 min"
 
 
+def test_directions_show_each_line_and_the_change():
+    # Alder -> Ginkgo: Red to Cedar Junction, change, Blue to Ginkgo.
+    at = sample_app()
+    at.selectbox(key="start_sample").select("A")
+    at.selectbox(key="end_sample").select("G").run()
+    text = [md.value for md in at.tabs[0].markdown]
+    assert any(t.startswith("**Directions** · 1 change of trains") for t in text)
+    assert any(":red-badge[Red] Alder → Cedar Junction" in t and "2 stops · 7 min" in t for t in text)
+    assert any(":blue-badge[Blue] Cedar Junction → Ginkgo" in t for t in text)
+    assert "Change trains at Cedar Junction" in [c.value for c in at.tabs[0].caption]
+
+
+def test_detour_is_shown_next_to_the_normal_route_with_what_changes():
+    # Closing Cedar Junction: A B C G becomes A B D G (Red, then Gold from Birch).
+    at = sample_app()
+    at.selectbox(key="start_sample").select("A")
+    at.selectbox(key="end_sample").select("G")
+    at.multiselect(key="closed_sample").select("C").run()
+    assert at.tabs[0].info[0].value == "**What changes:** the detour skips Cedar Junction, and goes through Dogwood instead."
+    text = [md.value for md in at.tabs[0].markdown]
+    assert any(t.startswith("**Normal route**") for t in text)
+    assert any(t.startswith("**Detour** · 1 change of trains") for t in text)
+    assert any(":yellow-badge[Gold] Birch → Ginkgo" in t for t in text)
+
+
+def test_la_lines_get_short_labels_and_their_colors():
+    from app import line_badge
+    assert line_badge("Metro A Line") == ":blue-badge[A Line]"
+    assert line_badge("Metro K Line") == ":orange-badge[K Line]"   # no pink badge in Streamlit
+    assert line_badge("Shuttle") == ":gray-badge[Shuttle]"
+
+
+def test_map_zooms_to_the_part_that_changes():
+    # Closing Cedar Junction on Alder -> Ginkgo: the map frames Birch to Ginkgo plus Dogwood,
+    # not Alder (unchanged) and not a far-away closure like Juniper.
+    from app import map_focus
+    focus = map_focus(["A", "B", "C", "G"], ["A", "B", "D", "G"], closed=["C", "J"])
+    assert sorted(focus) == ["B", "C", "C", "D", "G"]
+
+
+def test_closure_off_the_route_says_the_trip_does_not_change():
+    at = sample_app()
+    at.selectbox(key="start_sample").select("A")
+    at.selectbox(key="end_sample").select("G")
+    at.multiselect(key="closed_sample").select("J").run()
+    assert "No closed station is on this route" in at.tabs[0].caption[0].value
+
+
 def test_map_shows_route_detour_and_closed_station():
     # AC4: the map draws the normal route, the detour, and the closed station.
     at = sample_app()

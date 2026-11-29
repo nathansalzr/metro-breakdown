@@ -1,4 +1,4 @@
-"""Metro Breakdown web app.
+"""Detour LA web app (the repo and code are named metro-breakdown).
 
 Run from the project folder:  streamlit run app.py
 
@@ -12,6 +12,7 @@ The app only shows results. All network logic lives in src/metro/ and has its ow
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 from typing import Iterable, List, Optional
@@ -20,10 +21,12 @@ import networkx as nx
 import plotly.graph_objects as go
 import streamlit as st
 
+APP_NAME = "Detour LA"   # the name people see; the repo and code keep "metro-breakdown"
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from metro.centrality import pieces_after_closing, single_points_of_failure, top_stations  # noqa: E402
+from metro.directions import route_changes, route_legs  # noqa: E402
 from metro.gtfs import load_network  # noqa: E402
 from metro.resilience import breakdown_curve, removal_order  # noqa: E402
 from metro.rerouting import reroute  # noqa: E402
@@ -110,17 +113,21 @@ def add_closed(fig: go.Figure, G: nx.Graph, closed: Iterable[str]) -> None:
         ))
 
 
-def finish_map(fig: go.Figure, G: nx.Graph) -> go.Figure:
-    """Center and zoom the map on the whole network, and make the legend readable."""
-    all_lats = [G.nodes[s]["lat"] for s in G.nodes()]
-    all_lons = [G.nodes[s]["lon"] for s in G.nodes()]
-    span = max(max(all_lats) - min(all_lats), max(all_lons) - min(all_lons))
+def finish_map(fig: go.Figure, G: nx.Graph, focus: Optional[Iterable[str]] = None) -> go.Figure:
+    """Center and zoom the map on the focus stations (a trip), or on the whole network."""
+    stations = list(focus) if focus else list(G.nodes())
+    lats = [G.nodes[s]["lat"] for s in stations]
+    lons = [G.nodes[s]["lon"] for s in stations]
+    # Each zoom level doubles the scale. These constants fit the box into the 550 px tall map
+    # with a margin (checked by eye on LA: the whole network lands near zoom 9).
+    lat_span = max(max(lats) - min(lats), 0.005)
+    lon_span = max(max(lons) - min(lons), 0.005)
+    zoom = min(math.log2(258 / lat_span), math.log2(562 / lon_span))
     fig.update_layout(
         map=dict(
             style="open-street-map",
-            # Center on the middle of the network so the whole system fits.
-            center=dict(lat=(min(all_lats) + max(all_lats)) / 2, lon=(min(all_lons) + max(all_lons)) / 2),
-            zoom=9.2 if span > 0.3 else 12,
+            center=dict(lat=(min(lats) + max(lats)) / 2, lon=(min(lons) + max(lons)) / 2),
+            zoom=min(14.0, max(8.5, zoom)),
         ),
         margin=dict(l=0, r=0, t=0, b=0),
         height=550,
@@ -147,7 +154,77 @@ def route_map(
             ))
 
     add_closed(fig, G, closed)
-    return finish_map(fig, G)
+    return finish_map(fig, G, focus=map_focus(route, detour, closed))
+
+
+def map_focus(route: Optional[List[str]], detour: Optional[List[str]], closed: Iterable[str]) -> Optional[List[str]]:
+    """Which stations the map zooms to: the part of the trip that changes when there is a
+    detour (so it isn't a smudge on a city-wide map), otherwise the whole trip."""
+    if not route:
+        return None
+    if not detour or detour == route:
+        return list(route) + list(closed)
+    skipped, added = route_changes(route, detour)
+    first = min(route.index(s) for s in skipped) if skipped else 0
+    last = max(route.index(s) for s in skipped) if skipped else len(route) - 1
+    # The changed stations, plus one station on each side where the two routes meet again.
+    # Only closures on this route count; one across town would zoom the map back out.
+    return route[max(0, first - 1): last + 2] + list(added) + [s for s in closed if s in route]
+
+
+# Badge color for each line in the directions (LA lines by letter, sample lines by name).
+LINE_COLORS = {"A": "blue", "B": "red", "C": "green", "D": "violet", "E": "yellow", "K": "orange",
+               "Red": "red", "Blue": "blue", "Green": "green", "Gold": "yellow"}
+
+
+def line_badge(line: str) -> str:
+    """'Metro A Line' -> a blue 'A Line' badge (Streamlit markdown)."""
+    label = line.removeprefix("Metro ").strip()
+    color = LINE_COLORS.get(label.split()[0], "gray")
+    return f":{color}-badge[{label}]"
+
+
+def short_name(G: nx.Graph, station: str) -> str:
+    """Station name without the trailing word "Station", for sentences that list several."""
+    return name(G, station).removesuffix(" Station")
+
+
+def name_list(names: List[str]) -> str:
+    """["A"] -> "A"; ["A", "B"] -> "A and B"; ["A", "B", "C"] -> "A, B and C"."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def what_changes(G: nx.Graph, route: List[str], detour: List[str]) -> str:
+    """One plain sentence comparing the two routes, built only from the parts that apply."""
+    skipped, added = route_changes(route, detour)
+    parts = []
+    if skipped:
+        parts.append("skips " + name_list([short_name(G, s) for s in skipped]))
+    if added:
+        parts.append("goes through " + name_list([short_name(G, s) for s in added]) + " instead")
+    return "**What changes:** the detour " + (", and ".join(parts) or "uses the same stations") + "."
+
+
+def show_directions(G: nx.Graph, path: List[str], title: str) -> None:
+    """A route as rides and changes, like a transit app, with every stop tucked into an expander."""
+    if len(path) < 2:
+        return
+    legs = route_legs(G, path)
+    changes = len(legs) - 1
+    st.markdown(f"**{title}** · "
+                + ("no change of trains" if changes == 0 else f"{changes} change{'s' if changes > 1 else ''} of trains"))
+    for i, leg in enumerate(legs):
+        first, last = leg["stations"][0], leg["stations"][-1]
+        stops = len(leg["stations"]) - 1
+        if i:
+            st.caption(f"Change trains at {name(G, first)}")
+        st.markdown(
+            (" or ".join(line_badge(l) for l in leg["lines"]) or ":gray-badge[Unknown line]")
+            + f" {name(G, first)} → {name(G, last)}  \n"
+            + f"{stops} stop{'s' if stops != 1 else ''} · {minutes_text(leg['minutes'])}"
+        )
+    with st.expander(f"All {len(path)} stations"):
+        st.markdown("\n".join(f"{i}. {name(G, s)}" for i, s in enumerate(path, 1)))
 
 
 def pieces_map(G: nx.Graph, pieces: List[set], closed: str) -> go.Figure:
@@ -212,9 +289,18 @@ def trip_planner(G: nx.Graph, source: str) -> None:
                 col2.metric("With closures", minutes_text(new_minutes),
                             delta="+" + minutes_text(extra), delta_color="inverse")
 
-    st.write("**Normal route:** " + " > ".join(name(G, s) for s in route))
-    if detour:
-        st.write("**Detour:** " + " > ".join(name(G, s) for s in detour))
+    if detour and detour != route:
+        st.info(what_changes(G, route, detour))
+        left, right = st.columns(2)
+        with left:
+            show_directions(G, route, "Normal route")
+        with right:
+            show_directions(G, detour, "Detour")
+    else:
+        if detour:
+            st.caption("No closed station is on this route, so the trip doesn't change.")
+        show_directions(G, route, "Directions" if not closed else "Normal route")
+        detour = None
     st.plotly_chart(route_map(G, route=route, detour=detour, closed=closed), width="stretch")
 
 
@@ -312,9 +398,10 @@ def stress_test(G: nx.Graph, source: str) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Metro Breakdown", layout="wide")
-    st.title("Metro Breakdown")
-    st.caption("How LA Metro's rail network holds up when stations close. CECS 427, CSULB.")
+    st.set_page_config(page_title=APP_NAME, layout="wide")
+    st.title(APP_NAME)
+    st.caption("Find your way when an LA rail station closes, and see which stations the network "
+               "depends on most. A CECS 427 student project, CSULB; not affiliated with LA Metro.")
 
     la_ready = SOURCES["LA Metro rail"].exists()
     source = st.sidebar.radio("Network", list(SOURCES), index=0 if la_ready else 1, key="source")
