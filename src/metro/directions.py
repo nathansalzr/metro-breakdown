@@ -21,6 +21,8 @@ from typing import List, Sequence, Tuple
 
 import networkx as nx
 
+from .rerouting import reroute
+
 
 def route_legs(G: nx.Graph, path: Sequence[str]) -> List[dict]:
     """Split a route into legs, one per ride without changing trains.
@@ -50,3 +52,33 @@ def route_changes(route: Sequence[str], detour: Sequence[str]) -> Tuple[List[str
     """Stations the detour skips (on the normal route only) and adds (on the detour only), in route order."""
     on_detour, on_route = set(detour), set(route)
     return [s for s in route if s not in on_detour], [s for s in detour if s not in on_route]
+
+
+def station_lines(G: nx.Graph, station: str) -> List[str]:
+    """Every line that stops at a station (the lines on its segments), sorted."""
+    return sorted({line for neighbor in G[station] for line in G[station][neighbor].get("routes") or ()})
+
+
+def stations_on_trip(G: nx.Graph, start: str, end: str, closed: Sequence[str]) -> List[str]:
+    """Stations whose closure can change this trip: the normal route, plus every detour as the
+    chosen closures take effect (so a second closure can hit the first detour).
+
+    A chosen closure takes effect once it is on the trip; we keep going until no more do, so the
+    order they were picked in doesn't matter. A closure that never lands on the trip (left over
+    from another trip) is ignored. Stops early if the trip becomes impossible.
+    """
+    on_trip = list(reroute(G, start, end, [])["original"][0])
+    applied: List[str] = []
+    changed = True
+    while changed:
+        changed = False
+        for station in closed:
+            if station in applied or station not in on_trip:
+                continue
+            applied.append(station)
+            changed = True
+            detour = reroute(G, start, end, applied)["alternative"]
+            if detour is None:
+                return on_trip            # no route left; more closures can't change anything
+            on_trip += [s for s in detour[0] if s not in on_trip]
+    return on_trip

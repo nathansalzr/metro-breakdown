@@ -11,6 +11,10 @@ The **status** (owner, hours, To Do / Done) lives in our backlog workbook in One
 
 ## 1. Start here
 
+**App tab names:** the app speaks to riders, so the tabs are "Get around a closure" (trip planner),
+"Stations LA can't lose" (critical stations) and "How much can it take?" (stress test). Each tab ends with a
+"How it works" line naming the CECS 427 method; this guide keeps the technical names.
+
 **What we're building:** LA Metro's rail system as a network (stations = nodes, track between
 stations = edges weighted by travel minutes), and an app that answers:
 

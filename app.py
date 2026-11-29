@@ -3,9 +3,13 @@
 Run from the project folder:  streamlit run app.py
 
 Tabs:
-- Trip planner (US-1, US-2): fastest route, and the detour or "Unreachable" when stations close.
-- Critical stations (US-3): busiest stations, single points of failure, and what one closure splits.
-- Stress test (US-4): random failures vs. targeted attacks on the hubs, as breakdown curves.
+- "Get around a closure" (trip planner, US-1, US-2): directions, and the detour or "Unreachable".
+- "Stations LA can't lose" (critical stations, US-3): betweenness, single points of failure, and
+  what one closure splits.
+- "How much can it take?" (stress test, US-4): random failures vs. targeted attacks on the hubs.
+
+Tab names and text are written for riders; each tab ends with a short "How it works" line that
+names the CECS 427 method behind it.
 
 The app only shows results. All network logic lives in src/metro/ and has its own tests.
 """
@@ -26,7 +30,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from metro.centrality import pieces_after_closing, single_points_of_failure, top_stations  # noqa: E402
-from metro.directions import route_changes, route_legs  # noqa: E402
+from metro.directions import route_changes, route_legs, station_lines, stations_on_trip  # noqa: E402
 from metro.gtfs import load_network  # noqa: E402
 from metro.resilience import breakdown_curve, removal_order  # noqa: E402
 from metro.rerouting import reroute  # noqa: E402
@@ -34,11 +38,6 @@ from metro.rerouting import reroute  # noqa: E402
 SOURCES = {
     "LA Metro rail": ROOT / "data" / "raw" / "gtfs_rail.zip",
     "Sample network": ROOT / "data" / "sample" / "gtfs",
-}
-# Default trip for each network: the demo trip on LA, Alder -> Ginkgo on the sample.
-DEFAULT_TRIP = {
-    "LA Metro rail": ("Downtown Long Beach", "Union Station"),
-    "Sample network": ("Alder", "Ginkgo"),
 }
 
 
@@ -62,14 +61,6 @@ def name(G: nx.Graph, station: str) -> str:
     return G.nodes[station].get("name", station)
 
 
-def find_station(G: nx.Graph, options: List[str], text: str) -> int:
-    """Index of the first station whose name contains text, or 0 if none does."""
-    for i, station in enumerate(options):
-        if text.lower() in name(G, station).lower():
-            return i
-    return 0
-
-
 @st.cache_resource(show_spinner="Finding the critical stations...")
 def get_critical(path: str) -> tuple:
     """Every station ranked by betweenness, plus the single points of failure (computed once)."""
@@ -91,7 +82,7 @@ def base_map(G: nx.Graph, show_stations: bool = True) -> go.Figure:
         lats += [G.nodes[u]["lat"], G.nodes[v]["lat"], None]
         lons += [G.nodes[u]["lon"], G.nodes[v]["lon"], None]
     fig.add_trace(go.Scattermap(lat=lats, lon=lons, mode="lines", line=dict(width=2, color="#b0b0b0"),
-                                hoverinfo="skip", name="Rail segments"))
+                                hoverinfo="skip", name="Track"))
 
     if show_stations:
         stations = list(G.nodes())
@@ -245,20 +236,34 @@ def pieces_map(G: nx.Graph, pieces: List[set], closed: str) -> go.Figure:
 def trip_planner(G: nx.Graph, source: str) -> None:
     key = "sample" if source == "Sample network" else "la"
     options = sorted(G.nodes(), key=lambda s: name(G, s))
-    start_text, end_text = DEFAULT_TRIP[source]
 
+    st.caption("Pick your trip. If a station is closed, we'll find the fastest way around it "
+               "and tell you how much time it adds.")
     col1, col2 = st.columns(2)
-    start = col1.selectbox("From", options, index=find_station(G, options, start_text),
+    start = col1.selectbox("From", options, index=None, placeholder="Choose a station",
                            format_func=lambda s: name(G, s), key=f"start_{key}")
-    end = col2.selectbox("To", options, index=find_station(G, options, end_text),
+    end = col2.selectbox("To", options, index=None, placeholder="Choose a station",
                          format_func=lambda s: name(G, s), key=f"end_{key}")
-    closed = st.multiselect("Closed stations", options, format_func=lambda s: name(G, s),
-                            key=f"closed_{key}")
 
+    if start is None or end is None:
+        st.info("Choose where you're starting and where you're going.")
+        st.plotly_chart(route_map(G), width="stretch")
+        return
     if start == end:
         st.info("Pick two different stations.")
-        st.plotly_chart(route_map(G, closed=closed), width="stretch")
+        st.plotly_chart(route_map(G), width="stretch")
         return
+
+    # Only stations on this trip (or its detours) can change it, so only those are offered.
+    closed_key = f"closed_{key}"
+    on_trip = stations_on_trip(G, start, end, st.session_state.get(closed_key, []))
+    st.session_state[closed_key] = [s for s in st.session_state.get(closed_key, []) if s in on_trip]
+    closed = st.multiselect(
+        "Closed stations on your trip", sorted(on_trip, key=lambda s: name(G, s)),
+        format_func=lambda s: name(G, s), key=closed_key, placeholder="None: pick any that are closed",
+        help="Only stations on your route, or on its detour, are listed. Closing any other "
+             "station doesn't change this trip.",
+    )
 
     result = reroute(G, start, end, closed)
     original, alternative = result["original"], result["alternative"]
@@ -283,7 +288,7 @@ def trip_planner(G: nx.Graph, source: str) -> None:
             detour, new_minutes = alternative
             extra = result["extra_minutes"]
             if round(extra, 1) == 0:
-                # The closure isn't on this route, so the trip takes the same time: no red arrow.
+                # An equally fast way around (a tie): show it without a red arrow.
                 col2.metric("With closures", minutes_text(new_minutes), delta="No change", delta_color="off")
             else:
                 col2.metric("With closures", minutes_text(new_minutes),
@@ -297,8 +302,8 @@ def trip_planner(G: nx.Graph, source: str) -> None:
         with right:
             show_directions(G, detour, "Detour")
     else:
-        if detour:
-            st.caption("No closed station is on this route, so the trip doesn't change.")
+        # No detour to compare: no closures, the trip is cut off, or (rarely) the detour is
+        # an equally fast route through the same stations.
         show_directions(G, route, "Directions" if not closed else "Normal route")
         detour = None
     st.plotly_chart(route_map(G, route=route, detour=detour, closed=closed), width="stretch")
@@ -309,29 +314,33 @@ def critical_stations(G: nx.Graph, source: str) -> None:
     ranked, spof = get_critical(str(SOURCES[source]))
     n = G.number_of_nodes()
 
-    st.subheader("Busiest stations")
-    st.caption("Betweenness centrality: the share of fastest routes between other stations "
-               "that pass through each station.")
+    st.caption("Where the most routes pass through, and which stations have no backup route.")
+    st.subheader("Where routes pass through")
+    st.caption("The stations that the most station-to-station routes pass through. Close one of "
+               "these and the most routes have to change.")
     k = st.slider("How many stations", 1, min(20, n), min(10, n), key=f"k_{key}")
     st.dataframe(
-        [{"Rank": i + 1, "Station": station_name, "Share of fastest routes": f"{score:.1%}"}
+        [{"Rank": i + 1, "Station": station_name, "Routes that pass through": f"{score:.1%}"}
          for i, (_, station_name, score) in enumerate(ranked[:k])],
         hide_index=True,
     )
 
-    st.subheader("Single points of failure")
-    st.caption("Closing any one of these splits the network, so some riders can no longer "
-               "reach some stations at all.")
+    st.subheader("No backup route")
+    st.caption("Close any one of these and some riders have no rail route left at all.")
     col1, col2 = st.columns(2)
-    col1.metric("Stations (articulation points)", f"{len(spof['stations'])} of {n}")
-    col2.metric("Segments (bridges)", f"{len(spof['segments'])} of {G.number_of_edges()}")
-    with st.expander("List the stations"):
-        st.write(", ".join(sorted(name(G, s) for s in spof["stations"])) or "None")
+    col1.metric("Stations with no backup", f"{len(spof['stations'])} of {n}")
+    col2.metric("Track sections with no backup", f"{len(spof['segments'])} of {G.number_of_edges()}")
+    no_backup = sorted(spof["stations"], key=lambda s: name(G, s))
+    with st.expander(f"All {len(no_backup)} stations with no backup"):
+        st.markdown("\n".join(
+            f"{i}. {name(G, s)} " + " ".join(line_badge(l) for l in station_lines(G, s))
+            for i, s in enumerate(no_backup, 1)
+        ) or "None: every station has a way around it.")
 
-    st.subheader("Close one station")
+    st.subheader("What if this station closed?")
     options = sorted(G.nodes(), key=lambda s: name(G, s))
     busiest = ranked[0][0]
-    closed = st.selectbox("Station to close", options, index=options.index(busiest),
+    closed = st.selectbox("Station", options, index=options.index(busiest),
                           format_func=lambda s: name(G, s), key=f"close_{key}")
     pieces = pieces_after_closing(G, closed)
     counts = [str(len(p)) for p in pieces]
@@ -346,13 +355,13 @@ def critical_stations(G: nx.Graph, source: str) -> None:
 
 # Label and color for each strategy on the chart.
 STRESS_LINES = [
-    ("random", "Random failures", "Random failures (average of 20 runs)", "#7f7f7f"),
-    ("degree", "Most connections first", "Targeted: most connections first", "#ff7f0e"),
-    ("betweenness", "Busiest stations first", "Targeted: busiest stations first", "#d62728"),
+    ("random", "Bad luck (random)", "Bad luck: random closures (average of 20 runs)", "#7f7f7f"),
+    ("degree", "Biggest hubs first", "Biggest hubs first (most connections)", "#ff7f0e"),
+    ("betweenness", "Key crossroads first", "Key crossroads first (most routes through)", "#d62728"),
 ]
 
 
-@st.cache_data(show_spinner="Running the stress test...")
+@st.cache_data(show_spinner="Closing stations...")
 def get_curve(path: str, k: int, strategy: str, seed: int) -> List[float]:
     """Breakdown curve for one strategy (cached, so switching tabs doesn't recompute it)."""
     return breakdown_curve(get_network(path), k, strategy, seed=seed)
@@ -363,16 +372,18 @@ def stress_test(G: nx.Graph, source: str) -> None:
     path = str(SOURCES[source])
     n = G.number_of_nodes()
 
-    st.caption("Close stations one at a time and watch how much of the network still hangs "
-               "together: the share of all stations in the largest connected piece.")
+    st.caption("What happens if stations close one after another? Compare bad luck (random "
+               "closures) with closures that hit the biggest hubs first.")
     col1, col2 = st.columns(2)
     k = col1.slider("Stations to close", 1, min(30, n), min(10, n // 2), key=f"kstress_{key}")
-    seed = int(col2.number_input("Random seed", 0, 9999, 0, key=f"seed_{key}",
-                                 help="The same seed always gives the same random curve."))
+    seed = int(col2.number_input("Scenario number", 0, 9999, 0, key=f"seed_{key}",
+                                 help="Each number gives a different batch of 20 random closure "
+                                      "orders, averaged. Only the bad-luck line changes, and the "
+                                      "same number always gives the same result."))
 
     curves = {strategy: get_curve(path, k, strategy, seed) for strategy, _, _, _ in STRESS_LINES}
 
-    st.write(f"**Stations still in the largest piece after {k} closures:**")
+    st.write(f"**Stations still in the biggest connected group after {k} closures:**")
     cols = st.columns(3)
     for col, (strategy, short, _, _) in zip(cols, STRESS_LINES):
         col.metric(short, f"{curves[strategy][-1]:.0%}")
@@ -384,24 +395,39 @@ def stress_test(G: nx.Graph, source: str) -> None:
             mode="lines+markers", name=label, line=dict(color=color, width=3),
         ))
     fig.update_layout(
-        xaxis_title="Stations closed", yaxis_title="Stations in the largest piece (%)",
+        xaxis_title="Stations closed", yaxis_title="Stations in the biggest connected group (%)",
         yaxis=dict(range=[0, 105]), height=450, margin=dict(l=0, r=0, t=10, b=0),
         legend=dict(x=0.99, y=0.99, xanchor="right", bgcolor="rgba(255,255,255,0.85)",
                     font=dict(color="#222222")),
     )
     st.plotly_chart(fig, width="stretch")
 
-    with st.expander("Which stations the targeted attacks close"):
-        for strategy, _, label, _ in STRESS_LINES[1:]:
+    with st.expander("Which stations close first when the hubs are hit"):
+        for strategy, short, _, _ in STRESS_LINES[1:]:
             order = removal_order(G, k, strategy)
-            st.write(f"**{label}:** " + " > ".join(name(G, s) for s in order))
+            st.write(f"**{short}:** " + " > ".join(name(G, s) for s in order))
+
+
+# The CECS 427 method behind each tab, shown in small print at the bottom of the tab.
+HOW_IT_WORKS = {
+    "trips": "How it works: the fastest route is a weighted shortest path (Dijkstra's algorithm "
+             "in NetworkX), with each track section weighted by its scheduled minutes.",
+    "critical": "How it works: betweenness centrality (the share of fastest routes between other "
+                "stations that pass through each one) for where routes pass through; articulation "
+                "points and bridges for stations and track sections with no backup (NetworkX).",
+    "stress": "How it works: after each closure we measure the largest connected component (the "
+              "biggest group of stations riders can still travel between) as a share of all "
+              "stations. Bad luck is the average of 20 random closure orders; the hub scenarios "
+              "re-pick the top station by degree or betweenness centrality after every closure.",
+}
 
 
 def main() -> None:
     st.set_page_config(page_title=APP_NAME, layout="wide")
     st.title(APP_NAME)
-    st.caption("Find your way when an LA rail station closes, and see which stations the network "
-               "depends on most. A CECS 427 student project, CSULB; not affiliated with LA Metro.")
+    st.markdown("**Station closed? Find the fastest way around it, see which stations LA's rail "
+                "network can't lose, and find out how much it can take.**")
+    st.caption("Independent project; not affiliated with LA Metro.")
 
     la_ready = SOURCES["LA Metro rail"].exists()
     source = st.sidebar.radio("Network", list(SOURCES), index=0 if la_ready else 1, key="source")
@@ -410,15 +436,17 @@ def main() -> None:
                            "then refresh. Showing the sample network for now.")
         source = "Sample network"
     G = get_network(str(SOURCES[source]))
-    st.sidebar.write(f"{G.number_of_nodes()} stations, {G.number_of_edges()} segments")
+    st.sidebar.caption("Schedule data from LA Metro (GTFS)." if source == "LA Metro rail"
+                       else "Made-up sample network used for testing.")
+    st.sidebar.write(f"{G.number_of_nodes()} stations, {G.number_of_edges()} track sections")
 
-    trips, critical, stress = st.tabs(["Trip planner", "Critical stations", "Stress test"])
-    with trips:
-        trip_planner(G, source)
-    with critical:
-        critical_stations(G, source)
-    with stress:
-        stress_test(G, source)
+    trips, critical, stress = st.tabs(["Get around a closure", "Stations LA can't lose", "How much can it take?"])
+    for tab, show, how in [(trips, trip_planner, HOW_IT_WORKS["trips"]),
+                           (critical, critical_stations, HOW_IT_WORKS["critical"]),
+                           (stress, stress_test, HOW_IT_WORKS["stress"])]:
+        with tab:
+            show(G, source)
+            st.caption(how)   # always shown, even before a trip is picked
 
 
 if __name__ == "__main__":  # streamlit run sets this; lets tests import minutes_text
