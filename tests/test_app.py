@@ -39,13 +39,13 @@ def test_app_falls_back_to_the_sample_without_la_data(tmp_path):
     at.run()
     assert not at.exception
     assert at.sidebar.radio(key="source").value == "Sample network"
-    assert at.sidebar.markdown[0].value == "10 stations, 11 segments"
+    assert at.sidebar.markdown[0].value == "10 stations, 11 track sections"
 
     # Picking LA anyway explains what to run and keeps showing the sample network.
     at.sidebar.radio(key="source").set_value("LA Metro rail").run()
     assert not at.exception
     assert "fetch_gtfs.py" in at.sidebar.warning[0].value
-    assert at.sidebar.markdown[0].value == "10 stations, 11 segments"
+    assert at.sidebar.markdown[0].value == "10 stations, 11 track sections"
     assert len(at.tabs) == 3
 
 
@@ -61,7 +61,7 @@ def test_closing_a_station_shows_the_detour():
     # Closing Cedar Junction: 10 -> 13 minutes, +3 (same as tests/test_rerouting.py).
     at = sample_app()
     at.selectbox(key="start_sample").select("A")
-    at.selectbox(key="end_sample").select("G")
+    at.selectbox(key="end_sample").select("G").run()
     at.multiselect(key="closed_sample").select("C").run()
     assert not at.exception
     assert [m.value for m in at.tabs[0].metric] == ["10 min", "13 min"]
@@ -84,7 +84,7 @@ def test_detour_is_shown_next_to_the_normal_route_with_what_changes():
     # Closing Cedar Junction: A B C G becomes A B D G (Red, then Gold from Birch).
     at = sample_app()
     at.selectbox(key="start_sample").select("A")
-    at.selectbox(key="end_sample").select("G")
+    at.selectbox(key="end_sample").select("G").run()
     at.multiselect(key="closed_sample").select("C").run()
     assert at.tabs[0].info[0].value == "**What changes:** the detour skips Cedar Junction, and goes through Dogwood instead."
     text = [md.value for md in at.tabs[0].markdown]
@@ -100,6 +100,63 @@ def test_la_lines_get_short_labels_and_their_colors():
     assert line_badge("Shuttle") == ":gray-badge[Shuttle]"
 
 
+def test_header_has_no_course_name_and_says_not_affiliated():
+    at = sample_app()
+    header = " ".join(c.value for c in at.caption) + " ".join(m.value for m in at.markdown)
+    assert at.title[0].value == "Detour LA"
+    assert "CECS 427" not in header and "CSULB" not in header
+    assert "not affiliated with LA Metro" in header
+
+
+def test_every_tab_ends_with_how_it_works_even_before_a_trip_is_picked():
+    # The plain-language tabs still name the CECS 427 method behind them.
+    at = sample_app()
+    for tab, method in zip(at.tabs, ["Dijkstra", "betweenness centrality", "largest connected component"]):
+        assert any(c.value.startswith("How it works:") and method in c.value for c in tab.caption)
+
+
+def test_closing_your_own_start_station_is_unreachable():
+    # US-2-AC3: the start and end stay in the closed-stations list.
+    at = sample_app()
+    at.selectbox(key="start_sample").select("A")
+    at.selectbox(key="end_sample").select("G").run()
+    at.multiselect(key="closed_sample").select("A").run()
+    assert not at.exception
+    assert "Unreachable" in at.tabs[0].error[0].value
+
+
+def test_from_and_to_start_blank():
+    at = sample_app()
+    assert at.selectbox(key="start_sample").value is None
+    assert at.selectbox(key="end_sample").value is None
+    assert "Choose where you're starting" in at.tabs[0].info[0].value
+    assert len(at.tabs[0].metric) == 0
+
+
+def test_closed_list_only_offers_stations_on_the_trip():
+    # Alder -> Ginkgo runs A B C G, so only those four can be closed (not Juniper or Ivy).
+    at = sample_app()
+    at.selectbox(key="start_sample").select("A")
+    at.selectbox(key="end_sample").select("G").run()
+    assert sorted(at.multiselect(key="closed_sample").options) == ["Alder", "Birch", "Cedar Junction", "Ginkgo"]
+    # After closing Cedar Junction the detour goes through Dogwood, so Dogwood can be closed too.
+    at.multiselect(key="closed_sample").select("C").run()
+    assert "Dogwood" in at.multiselect(key="closed_sample").options
+
+
+def test_closures_from_another_trip_are_dropped():
+    at = sample_app()
+    at.selectbox(key="start_sample").select("A")
+    at.selectbox(key="end_sample").select("G").run()
+    at.multiselect(key="closed_sample").select("C").run()
+    # Hawthorn -> Ivy doesn't pass Cedar Junction, so that closure no longer applies.
+    at.selectbox(key="start_sample").select("H")
+    at.selectbox(key="end_sample").select("I").run()
+    assert not at.exception
+    assert at.multiselect(key="closed_sample").value == []
+    assert [m.label for m in at.tabs[0].metric] == ["Fastest route"]
+
+
 def test_map_zooms_to_the_part_that_changes():
     # Closing Cedar Junction on Alder -> Ginkgo: the map frames Birch to Ginkgo plus Dogwood,
     # not Alder (unchanged) and not a far-away closure like Juniper.
@@ -108,36 +165,17 @@ def test_map_zooms_to_the_part_that_changes():
     assert sorted(focus) == ["B", "C", "C", "D", "G"]
 
 
-def test_closure_off_the_route_says_the_trip_does_not_change():
-    at = sample_app()
-    at.selectbox(key="start_sample").select("A")
-    at.selectbox(key="end_sample").select("G")
-    at.multiselect(key="closed_sample").select("J").run()
-    assert "No closed station is on this route" in at.tabs[0].caption[0].value
-
-
 def test_map_shows_route_detour_and_closed_station():
     # AC4: the map draws the normal route, the detour, and the closed station.
     at = sample_app()
     at.selectbox(key="start_sample").select("A")
-    at.selectbox(key="end_sample").select("G")
+    at.selectbox(key="end_sample").select("G").run()
     at.multiselect(key="closed_sample").select("C").run()
     figure = json.loads(at.get("plotly_chart")[0].proto.spec)
     layers = [trace.get("name") for trace in figure["data"]]
     assert {"Normal route", "Detour", "Closed"} <= set(layers)
     closed = next(t for t in figure["data"] if t.get("name") == "Closed")
     assert closed["text"] == ["Cedar Junction (closed)"]
-
-
-def test_closing_a_station_off_the_route_shows_no_change():
-    # Juniper isn't on the Alder -> Ginkgo route, so the trip time doesn't change.
-    at = sample_app()
-    at.selectbox(key="start_sample").select("A")
-    at.selectbox(key="end_sample").select("G")
-    at.multiselect(key="closed_sample").select("J").run()
-    assert not at.exception
-    assert [m.value for m in at.tabs[0].metric] == ["10 min", "10 min"]
-    assert at.tabs[0].metric[1].delta == "No change"
 
 
 def test_minutes_text_keeps_half_minutes_so_numbers_add_up():
@@ -154,7 +192,7 @@ def test_closing_a_single_point_of_failure_shows_unreachable():
     # Cedar Junction is Fir's only link, so Alder -> Fir becomes impossible.
     at = sample_app()
     at.selectbox(key="start_sample").select("A")
-    at.selectbox(key="end_sample").select("F")
+    at.selectbox(key="end_sample").select("F").run()
     at.multiselect(key="closed_sample").select("C").run()
     assert not at.exception
     assert "Unreachable" in at.tabs[0].error[0].value
@@ -176,12 +214,21 @@ def test_critical_tab_ranks_the_busiest_stations():
     at = sample_app()
     table = at.tabs[1].dataframe[0].value
     assert list(table["Station"][:3]) == ["Cedar Junction", "Birch", "Ginkgo"]
-    assert table["Share of fastest routes"][0] == "55.6%"   # 20 of the 36 pairs of other stations
+    assert table["Routes that pass through"][0] == "55.6%"   # 20 of the 36 pairs of other stations
 
 
 def test_critical_tab_counts_single_points_of_failure():
     at = sample_app()
     assert [m.value for m in at.tabs[1].metric] == ["6 of 10", "6 of 11"]
+
+
+def test_no_backup_list_uses_the_directions_style():
+    # A numbered list with each station's line badges, like the trip directions.
+    at = sample_app()
+    text = [md.value for md in at.tabs[1].markdown]
+    listing = next(t for t in text if t.startswith("1. "))
+    assert listing.splitlines()[0] == "1. Alder :green-badge[Green] :red-badge[Red]"
+    assert len(listing.splitlines()) == 6
 
 
 def test_closing_the_busiest_station_splits_the_network():
@@ -216,15 +263,15 @@ def test_stress_tab_targeted_attack_matches_resilience():
     at = sample_app()
     at.slider(key="kstress_sample").set_value(1).run()
     values = {m.label: m.value for m in at.tabs[2].metric}
-    assert values["Busiest stations first"] == "80%"
-    assert values["Most connections first"] == "80%"
+    assert values["Key crossroads first"] == "80%"
+    assert values["Biggest hubs first"] == "80%"
 
 
 def test_stress_tab_lists_both_targeted_orders():
     at = sample_app()
     at.slider(key="kstress_sample").set_value(2).run()
-    lines = [md.value for md in at.tabs[2].markdown if md.value.startswith("**Targeted")]
+    lines = [md.value for md in at.tabs[2].markdown if md.value.startswith(("**Biggest", "**Key"))]
     assert lines == [
-        "**Targeted: most connections first:** Cedar Junction > Dogwood",
-        "**Targeted: busiest stations first:** Cedar Junction > Dogwood",
+        "**Biggest hubs first:** Cedar Junction > Dogwood",
+        "**Key crossroads first:** Cedar Junction > Dogwood",
     ]

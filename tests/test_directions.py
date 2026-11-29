@@ -5,7 +5,7 @@ from pathlib import Path
 import networkx as nx
 import pytest
 
-from metro.directions import route_changes, route_legs
+from metro.directions import route_changes, route_legs, station_lines, stations_on_trip
 from metro.graph import add_segment
 from metro.gtfs import load_network
 
@@ -86,3 +86,29 @@ def test_route_changes_lists_skipped_and_added_stations():
 
 def test_same_route_has_no_changes():
     assert route_changes(["A", "B"], ["A", "B"]) == ([], [])
+
+
+def test_station_lines_lists_every_line_that_stops_there(sample):
+    # Cedar Junction is on Red and Blue; Birch is on Red and Gold; Fir only on Blue.
+    assert station_lines(sample, "C") == ["Blue", "Red"]
+    assert station_lines(sample, "B") == ["Gold", "Red"]
+    assert station_lines(sample, "F") == ["Blue"]
+
+
+def test_stations_on_trip_is_the_route_when_nothing_is_closed(sample):
+    assert stations_on_trip(sample, "A", "G", []) == ["A", "B", "C", "G"]
+
+
+def test_stations_on_trip_adds_the_detour_after_a_closure(sample):
+    # Closing Cedar Junction sends Alder -> Ginkgo through Dogwood.
+    assert stations_on_trip(sample, "A", "G", ["C"]) == ["A", "B", "C", "G", "D"]
+
+
+def test_stations_on_trip_does_not_depend_on_the_order_closures_were_picked(sample):
+    # Dogwood only matters once Cedar Junction is closed; listing it first must not lose it.
+    assert stations_on_trip(sample, "A", "G", ["D", "C"]) == stations_on_trip(sample, "A", "G", ["C", "D"])
+
+
+def test_stations_on_trip_ignores_closures_from_another_trip(sample):
+    # Juniper is nowhere near Alder -> Ginkgo or its detours.
+    assert "J" not in stations_on_trip(sample, "A", "G", ["J"])
