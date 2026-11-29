@@ -1,1 +1,1 @@
-"""Metro Breakdown: LA Metro rail network analysis for CECS 427."""
+"""Detour LA (repo: metro-breakdown): LA rail network analysis for CECS 427."""

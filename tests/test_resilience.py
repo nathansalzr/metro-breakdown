@@ -37,7 +37,7 @@ def test_on_la_data_the_targeted_attack_drops_faster_than_random():
     targeted = breakdown_curve(G, 10, "betweenness")
     random_failures = breakdown_curve(G, 10, "random", seed=0)
     assert targeted[-1] < random_failures[-1]
-    # The two targeted strategies give different curves on LA (22% vs 9% after 10 closures).
+    # The two targeted strategies give different curves on LA (18% vs 10% after 10 closures).
     assert breakdown_curve(G, 10, "degree") != targeted
 
 
