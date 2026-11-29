@@ -1,4 +1,4 @@
-# Roadmap: how we build Metro Breakdown
+# Roadmap: how we build Detour LA (repo: metro-breakdown)
 
 This is the **how**: what each use case does, which files it touches, and how we know it's done.
 The **status** (owner, hours, To Do / Done) lives in our backlog workbook in OneDrive:
@@ -22,8 +22,8 @@ stations = edges weighted by travel minutes), and an app that answers:
 
 1. Plan a normal trip: Downtown Long Beach to Union Station, 62 minutes.
 2. Close Pershing Square: the trip still works, 3 minutes slower.
-3. Close 7th St/Metro Center: **Unreachable.** One closed station cuts the network in two.
-4. Show why: 95 of 111 stations are single points of failure, because the network has only 2 loops.
+3. Close 7th St/Metro Center: **Unreachable.** One closed station cuts the network into three pieces.
+4. Show why: 69 of 110 stations are single points of failure, because the network has only 3 loops.
 5. Compare random closures with targeted ones: targeting the hubs breaks the network much faster.
 
 **Key dates (proposed; confirm at the next meeting):**
@@ -73,7 +73,7 @@ flowchart LR
     US10 --> FREEZE[Feature freeze]
 ```
 
-**Left before the freeze:** US-10 clean-machine test, demo screenshots, the README team table, and the
+**Left before the freeze:** US-10 clean-machine test, the README team table, and the
 report skeleton. US-5 only if there's time.
 
 ---
@@ -99,7 +99,7 @@ from metro.gtfs import load_network
 G = load_network("data/raw/gtfs_rail.zip")       # or "data/sample/gtfs" for the test network
 ```
 
-**Done:** 111 stations, 112 segments, 6 lines, 1 connected piece, no duplicate stations. Tests: `tests/test_gtfs.py`.
+**Done:** 110 stations, 112 segments, 6 lines, 1 connected piece, no duplicate stations. Tests: `tests/test_gtfs.py`.
 
 ---
 
@@ -136,7 +136,7 @@ Returns `None` if no route exists. Raises `ValueError` for a station ID that isn
 
 **Goal:** a rider closes stations and sees the new route and how many minutes it adds, or "Unreachable".
 
-**Status:** done. Logic in `rerouting.py` (`reroute`), app in the Trip planner tab; AC1-AC5 pass. Still needed: demo screenshots.
+**Status:** done. Logic in `rerouting.py` (`reroute`), app in the Trip planner tab; AC1-AC5 pass. Screenshots: `docs/screenshots/` (demo steps 1-3).
 
 **How to use it:**
 ```python
@@ -193,10 +193,10 @@ pieces_after_closing(G, "C")           # sample: [{8 stations}, {"F"}], largest 
 
 **Done when:**
 - [x] Tests match the answer key above
-- [x] On LA data the top 3 are Pico, 7th St/Metro Center and Willowbrook/Rosa Parks, in under 5 seconds (0.04 s)
+- [x] On LA data the top 3 are 7th St/Metro Center, Pico and Union Station, in under 5 seconds (0.03 s)
 - [x] App tab lists the top k and every single point of failure
 
-**Evidence:** the LA top-10 table and the "95 of 111 stations are single points of failure" result, which counts stations only (the 100 bridges are segments). Demo step 4.
+**Evidence:** the LA top-10 table and the "69 of 110 stations are single points of failure" result, which counts stations only (the 70 bridges are segments). Demo step 4.
 
 ---
 
@@ -224,7 +224,7 @@ removal_order(G, 3, "degree")          # the stations a targeted attack closes, 
 **Done when:**
 - [x] Curves have k+1 points and start at 1.0
 - [x] Same seed gives the same random curve
-- [x] On LA data, the betweenness attack drops faster than random (9% vs 43% after 10 closures)
+- [x] On LA data, the betweenness attack drops faster than random (10% vs 44% after 10 closures)
 
 **Evidence:** the three-curve chart for 10 removals (demo step 5).
 
@@ -242,10 +242,11 @@ Needs a citable source of weekday boardings per station (R1). Fallback: count th
 | What | Owner | Done when | Status |
 |---|---|---|---|
 | `app.py`: Streamlit app with tabs for UC-1/2, UC-3, UC-4 and Plotly maps | R5 | `streamlit run app.py` works from a fresh clone | Built; waiting on US-10 |
+| Trip planner directions (`src/metro/directions.py`): each route as rides and changes, normal route and detour side by side, map zoomed to the change. Rule: stay on a train while some line covers every segment so far; that gives the fewest changes for the route | R5 | `tests/test_directions.py` and the Trip planner tests in `tests/test_app.py` pass | Done |
 | `CITATIONS.md`: data, libraries, tutorials | R6 | Every external source listed | Done; add new sources as you go |
 | README team table + each member's contributions | Everyone | All six names and what each built | Waiting on names |
 | US-10 clean-machine test | R6 | Someone who didn't write the README runs the app from it on Windows and Mac | Not started |
-| Demo screenshots (evidence for UC-1 to UC-4) | R6 | One screenshot per demo step | Not started |
+| Demo screenshots (evidence for UC-1 to UC-4) | R6 | One screenshot per demo step | Done: `docs/screenshots/` |
 | Report (2 pages) and slides | Everyone | Each member writes their section; two timed rehearsals | Not started |
 
 ---

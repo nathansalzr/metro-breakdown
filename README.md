@@ -1,6 +1,8 @@
-# Metro Breakdown
+# Detour LA
 
-**Measuring how LA Metro's rail network holds up when stations close.**
+**Find your way when an LA rail station closes, and see which stations the network depends on most.**
+
+Repository and code name: `metro-breakdown`. A student project, not affiliated with LA Metro.
 
 CECS 427 Dynamic Networks · California State University, Long Beach · Fall 2026
 
@@ -12,7 +14,7 @@ CECS 427 Dynamic Networks · California State University, Long Beach · Fall 202
 ## Overview
 
 When a rail station closes because of an outage, an emergency, or maintenance, riders lose
-their usual route, and parts of the network can be cut off entirely. Metro Breakdown models
+their usual route, and parts of the network can be cut off entirely. Detour LA models
 LA Metro's rail system as a network and uses graph algorithms to show how a closure affects
 riders and which stations the system depends on most.
 
@@ -106,7 +108,8 @@ Tests: `tests/test_graph.py`
 `src/metro/gtfs.py` turns a GTFS schedule into the network with `load_network(path)`:
 
 - Keeps rail lines only (light rail and subway); buses are dropped.
-- Merges each station's platforms into one node.
+- Merges each station's platforms into one node, and merges stations less than 100 m apart
+  (LA lists Expo / Crenshaw twice, once for the E Line and once for the K Line).
 - Builds a segment from each pair of consecutive stops; its weight is the median travel time in minutes.
 
 `data/sample/gtfs/` is a made-up 10-station network used to test those rules
@@ -119,7 +122,7 @@ python scripts/fetch_gtfs.py        # downloads LA Metro's rail schedule (~1.6 M
 python scripts/inspect_network.py   # builds the network and prints a sanity report
 ```
 
-Expected: about 111 stations, 112 segments, 6 lines (A, B, C, D, E, K), 1 connected piece, and
+Expected: about 110 stations, 112 segments, 6 lines (A, B, C, D, E, K), 1 connected piece, and
 no duplicate stations. Run `python scripts/inspect_network.py --gtfs data/sample/gtfs` to see the
 same report for the sample network.
 
@@ -163,8 +166,8 @@ top_stations(G, 3, normalized=False)   # Cedar Junction 20, Birch 14, Ginkgo 14
 pieces_after_closing(G, "C")           # Fir is cut off from the other 8 stations
 ```
 
-On LA data the top 3 are Pico, 7th St/Metro Center, and Willowbrook/Rosa Parks.
-95 of 111 stations are single points of failure (articulation points), and 100 of 112 segments
+On LA data the top 3 are 7th St/Metro Center, Pico, and Union Station.
+69 of 110 stations are single points of failure (articulation points), and 70 of 112 segments
 are bridges. Tests: `tests/test_centrality.py`. App: the **Critical stations** tab.
 
 ### Phase 5: Stress test
@@ -188,8 +191,8 @@ G = load_network("data/sample/gtfs")
 breakdown_curve(G, 1, "betweenness")   # [1.0, 0.8]: closing Cedar Junction cuts off Fir
 ```
 
-On LA data, after 10 closures the largest piece holds 43% of stations under random failures (seed 0),
-22% when the most-connected stations go first, and 9% when the busiest stations go first.
+On LA data, after 10 closures the largest piece holds 44% of stations under random failures (seed 0),
+18% when the most-connected stations go first, and 10% when the busiest stations go first.
 Tests: `tests/test_resilience.py`. App: the **Stress test** tab.
 
 ### Phase 6: The app
@@ -200,11 +203,21 @@ network logic stays in `src/metro/`.
 
 | Tab | What you do | What you see |
 |-----|-------------|--------------|
-| Trip planner | Pick two stations and any closed stations | Minutes before and after, the detour or "Unreachable", and a map |
+| Trip planner | Pick two stations and any closed stations | Step-by-step directions (which line, where to change), the normal route and the detour side by side with what changes, or "Unreachable", and a map zoomed to the change |
 | Critical stations | Pick how many stations to rank, and one station to close | The busiest stations, every single point of failure, and the pieces a closure leaves |
 | Stress test | Pick how many stations to close, and a random seed | Three breakdown curves on one chart, and which stations the targeted attacks close |
 
 Tests: `tests/test_app.py` drives each tab on the sample network with Streamlit's AppTest.
+
+**Screenshots** (LA data, the demo scenarios; in `docs/screenshots/`):
+
+| Scenario | What it shows |
+|----------|---------------|
+| [Plan a trip](docs/screenshots/1-trip-planner.jpg) | Downtown Long Beach to Union Station: 62 minutes; A Line, change at 7th St/Metro Center, then B or D Line |
+| [Close Pershing Square](docs/screenshots/2-closure-pershing-square.jpg) | Same trip: 65 minutes (+3). The detour stays on the A Line through Grand Ave Arts/Bunker Hill and Little Tokyo; normal route and detour side by side |
+| [Close 7th St/Metro Center](docs/screenshots/3-closure-7th-st-unreachable.jpg) | Same trip becomes Unreachable: a single point of failure |
+| [Critical stations](docs/screenshots/4-critical-stations.jpg) | Busiest stations; closing 7th St/Metro Center splits the network into 59, 35, and 15 stations |
+| [Stress test](docs/screenshots/5-stress-test.jpg) | After 10 closures: random 44%, most connections first 18%, busiest first 10% |
 
 **Team guide:** [docs/ROADMAP.md](docs/ROADMAP.md) walks through every use case: what it does, the files,
 the steps, and how we know it's done.
@@ -219,6 +232,7 @@ metro-breakdown/
 │   ├── graph.py            Phase 1: add_segment, close_stations
 │   ├── gtfs.py             Phase 2: load_network (GTFS schedule -> network)
 │   ├── rerouting.py        Phase 3: find_route, reroute
+│   ├── directions.py       Phase 6: route_legs, route_changes (directions for the app)
 │   ├── centrality.py       Phase 4: top_stations, single_points_of_failure, pieces_after_closing
 │   └── resilience.py       Phase 5: breakdown_curve, removal_order
 ├── scripts/
@@ -226,6 +240,7 @@ metro-breakdown/
 │   └── inspect_network.py  Sanity report for a loaded network
 ├── data/sample/gtfs/       Made-up 10-station network for tests
 ├── docs/ROADMAP.md         Use-case walkthrough for the team
+├── docs/screenshots/       Demo screenshots on LA data
 ├── CITATIONS.md            Data, libraries, and references
 ├── tests/                  One test file per module
 ├── requirements.txt        Libraries the app needs
@@ -241,10 +256,10 @@ metro-breakdown/
 |-------|-------------|--------|
 | 1 | Network foundation | Complete |
 | 2 | Load LA Metro's rail schedule | Complete |
-| 3 | Trip planning and rerouting around closed stations | Complete (demo screenshots next) |
+| 3 | Trip planning and rerouting around closed stations | Complete |
 | 4 | Critical-station analysis (centrality, single points of failure) | Complete |
 | 5 | Resilience experiments: random vs. targeted closures | Complete |
-| 6 | Interactive web app with a map | Done (clean-machine test and demo screenshots next) |
+| 6 | Interactive web app with a map | Done (clean-machine test next) |
 
 ## Technology
 
