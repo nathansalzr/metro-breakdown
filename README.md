@@ -144,7 +144,7 @@ G = load_network("data/sample/gtfs")
 reroute(G, "A", "G", ["C"])   # closing Cedar Junction: 10 -> 13 minutes, +3
 ```
 
-Tests: `tests/test_rerouting.py`. App: the **Trip planner** tab (see [Start the app](#getting-started)).
+Tests: `tests/test_rerouting.py`. App: the **Get around a closure** tab (see [Start the app](#getting-started)).
 
 ### Phase 4: Critical stations
 
@@ -168,7 +168,7 @@ pieces_after_closing(G, "C")           # Fir is cut off from the other 8 station
 
 On LA data the top 3 are 7th St/Metro Center, Pico, and Union Station.
 69 of 110 stations are single points of failure (articulation points), and 70 of 112 segments
-are bridges. Tests: `tests/test_centrality.py`. App: the **Critical stations** tab.
+are bridges. Tests: `tests/test_centrality.py`. App: the **Stations LA can't lose** tab.
 
 ### Phase 5: Stress test
 
@@ -193,7 +193,7 @@ breakdown_curve(G, 1, "betweenness")   # [1.0, 0.8]: closing Cedar Junction cuts
 
 On LA data, after 10 closures the largest piece holds 44% of stations under random failures (seed 0),
 18% when the most-connected stations go first, and 10% when the busiest stations go first.
-Tests: `tests/test_resilience.py`. App: the **Stress test** tab.
+Tests: `tests/test_resilience.py`. App: the **How much can it take?** tab.
 
 ### Phase 6: The app
 
@@ -203,9 +203,9 @@ network logic stays in `src/metro/`.
 
 | Tab | What you do | What you see |
 |-----|-------------|--------------|
-| Trip planner | Pick two stations and any closed stations | Step-by-step directions (which line, where to change), the normal route and the detour side by side with what changes, or "Unreachable", and a map zoomed to the change |
-| Critical stations | Pick how many stations to rank, and one station to close | The busiest stations, every single point of failure, and the pieces a closure leaves |
-| Stress test | Pick how many stations to close, and a random seed | Three breakdown curves on one chart, and which stations the targeted attacks close |
+| Get around a closure (trip planner) | Pick From and To (both start blank), then any closed stations; only stations on the trip or its detour are offered | Step-by-step directions (which line, where to change), the normal route and the detour side by side with what changes, or "Unreachable", and a map zoomed to the change |
+| Stations LA can't lose (critical stations) | Pick how many stations to rank, and one station to close | Where routes pass through (betweenness), every station with no backup route (articulation points) listed with its lines, and the pieces a closure leaves |
+| How much can it take? (stress test) | Pick how many stations to close, and a scenario number (random seed) | Three breakdown curves on one chart (bad luck, biggest hubs first, key crossroads first), and which stations the hub scenarios close |
 
 Tests: `tests/test_app.py` drives each tab on the sample network with Streamlit's AppTest.
 
@@ -216,8 +216,8 @@ Tests: `tests/test_app.py` drives each tab on the sample network with Streamlit'
 | [Plan a trip](docs/screenshots/1-trip-planner.jpg) | Downtown Long Beach to Union Station: 62 minutes; A Line, change at 7th St/Metro Center, then B or D Line |
 | [Close Pershing Square](docs/screenshots/2-closure-pershing-square.jpg) | Same trip: 65 minutes (+3). The detour stays on the A Line through Grand Ave Arts/Bunker Hill and Little Tokyo; normal route and detour side by side |
 | [Close 7th St/Metro Center](docs/screenshots/3-closure-7th-st-unreachable.jpg) | Same trip becomes Unreachable: a single point of failure |
-| [Critical stations](docs/screenshots/4-critical-stations.jpg) | Busiest stations; closing 7th St/Metro Center splits the network into 59, 35, and 15 stations |
-| [Stress test](docs/screenshots/5-stress-test.jpg) | After 10 closures: random 44%, most connections first 18%, busiest first 10% |
+| [Stations LA can't lose](docs/screenshots/4-critical-stations.jpg) | Busiest stations; closing 7th St/Metro Center splits the network into 59, 35, and 15 stations |
+| [How much can it take?](docs/screenshots/5-stress-test.jpg) | After 10 closures: bad luck (random) 44%, biggest hubs first 18%, key crossroads first 10% |
 
 **Team guide:** [docs/ROADMAP.md](docs/ROADMAP.md) walks through every use case: what it does, the files,
 the steps, and how we know it's done.
