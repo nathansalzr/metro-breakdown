@@ -1,4 +1,5 @@
-"""Tests for metro/gtfs.py using the made-up sample feed in data/sample/gtfs.
+"""Tests for metro/gtfs.py using the made-up sample feed in data/sample/gtfs, plus a few
+tiny feeds written on the fly (write_feed) for the station-merging rules.
 
 Expected network (10 stations, 11 segments, minutes on each segment):
 
@@ -59,6 +60,60 @@ def test_both_directions_count_as_one_segment(G):
     # R2 runs Elm -> Alder, R1/R3 run Alder -> Elm; still one D-E segment.
     assert G["D"]["E"]["weight"] == 5
     assert G["D"]["E"]["routes"] == {"Red"}
+
+
+def write_feed(folder, stops, trips):
+    """Write a tiny GTFS feed. stops: (id, name, lat, lon). trips: (line, [stop ids in order])."""
+    lines = sorted({line for line, _ in trips})
+    files = {
+        "routes.txt": ["route_id,route_short_name,route_type"] + [f"{l},{l},0" for l in lines],
+        "stops.txt": ["stop_id,stop_name,stop_lat,stop_lon"] + [f"{i},{n},{la},{lo}" for i, n, la, lo in stops],
+        "trips.txt": ["route_id,trip_id"] + [f"{line},T{k}" for k, (line, _) in enumerate(trips)],
+        "stop_times.txt": ["trip_id,stop_sequence,stop_id,arrival_time,departure_time"]
+        + [f"T{k},{s},{stop},08:{2 * s:02d}:00,08:{2 * s:02d}:00"
+           for k, (_, path) in enumerate(trips) for s, stop in enumerate(path)],
+    }
+    for name, rows in files.items():
+        (folder / name).write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def test_stations_a_few_steps_apart_merge_into_one(tmp_path):
+    # LA's feed lists Expo / Crenshaw twice ("K-Line Station" and "E-Line Station", about 46 m
+    # apart) with no parent station linking them. Riders change lines there, so it must be ONE node.
+    write_feed(tmp_path,
+               stops=[("P", "Park", 34.0000, -118.3000),
+                      ("K1", "Hub K-Line Station", 34.0100, -118.3000),
+                      ("E1", "Hub E-Line Station", 34.0104, -118.3000),   # about 44 m from K1
+                      ("Q", "Quay", 34.0200, -118.3000)],
+               trips=[("K", ["P", "K1"]), ("E", ["E1", "Q"])])
+    G = load_network(tmp_path)
+    assert sorted(G) == ["E1", "P", "Q"]                   # kept under the smaller stop_id
+    assert G.nodes["E1"]["name"] == "Hub Station"
+    assert nx.shortest_path(G, "P", "Q") == ["P", "E1", "Q"]   # the K -> E transfer works
+
+
+def test_close_stops_with_a_train_between_them_stay_separate(tmp_path):
+    # 80 m apart, but a train runs A -> B: that is a real segment, not one station.
+    write_feed(tmp_path,
+               stops=[("A", "Ash", 34.0000, -118.3000),
+                      ("B", "Bay", 34.00072, -118.3000),   # about 80 m from A
+                      ("C", "Cove", 34.0100, -118.3000)],
+               trips=[("K", ["A", "B", "C"])])
+    G = load_network(tmp_path)
+    assert sorted(G.edges()) == [("A", "B"), ("B", "C")]
+
+
+def test_stations_far_apart_stay_separate(tmp_path):
+    # 500 m apart is a different station, even on different lines.
+    write_feed(tmp_path,
+               stops=[("P", "Park", 34.0000, -118.3000),
+                      ("K1", "North K-Line Station", 34.0100, -118.3000),
+                      ("E1", "South E-Line Station", 34.0145, -118.3000),  # about 500 m from K1
+                      ("Q", "Quay", 34.0200, -118.3000)],
+               trips=[("K", ["P", "K1"]), ("E", ["E1", "Q"])])
+    G = load_network(tmp_path)
+    assert G.number_of_nodes() == 4
+    assert not nx.has_path(G, "P", "Q")
 
 
 def test_station_details(G):
