@@ -282,7 +282,7 @@ Each member presents the part they built. Roles match [docs/ROADMAP.md](docs/ROA
 | *TBD* | R3 Centrality | |
 | *TBD* | R4 Resilience | |
 | *TBD* | R5 App | |
-| *TBD* | R6 QA and Docs | |
+| Krrish Kohli | R6 QA and Docs | Full test run on LA data (98 passing), performance timings (loading, routing, ranking), report figure checks, project report, presentation slides |
 
 ## Acknowledgments
 
