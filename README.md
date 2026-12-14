@@ -279,9 +279,9 @@ Each member presents the part they built. Roles match [docs/ROADMAP.md](docs/ROA
 | Nathan Salazar | Project manager | Network foundation (`graph.py`), GTFS loader (`gtfs.py`) and data scripts, critical stations (`centrality.py`), stress test (`resilience.py`), Streamlit app (`app.py`), US-2 acceptance tests, reviews and merges, ROADMAP and README |
 | Paula Awad | R2 Routing | Trip planning and rerouting (`rerouting.py`, US-2) |
 | *TBD* | R1 Data | |
-| *TBD* | R3 Centrality | |
-| *TBD* | R4 Resilience | |
-| *TBD* | R5 App | |
+| Stacy Manuella Nanyondwa | R3 Centrality |Analyzed the LA Metro network to identify critical stations and connections using betweenness centrality, articulation points, and bridge detection |
+| Evan Gonzalez | R4 Resilience | Analyzed how repeated station closures affect network connectivity and compared random closures with targeted closures of highly connected or critical stations |
+| Nathalia Coronado | R5 App | Developed the Streamlit interface for exploring trip routes, station closures, and network resilience results |
 | Krrish Kohli | R6 QA and Docs | Full test run on LA data (98 passing), performance timings (loading, routing, ranking), report figure checks, project report, presentation slides |
 
 ## Acknowledgments
